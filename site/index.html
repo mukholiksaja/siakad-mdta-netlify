@@ -8,6 +8,11 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <title>SIAKAD MDTA — Sistem Informasi Akademik Madrasah Diniyah</title>
+  <!-- Runtime styling dependencies used by the existing application markup -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
+
   <style data-entry="app">
   /* ==========================================================================
      SIAKAD MDTA — DESIGN SYSTEM TOKENS (EMERALD, DARK GREEN, WHITE & GOLD)
@@ -94,6 +99,101 @@
     border-color: var(--brand-emerald);
     box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.15);
   }
+
+  /* Login-only input alignment. Other application forms remain unchanged. */
+  .login-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+
+  .login-field__icon {
+    position: absolute;
+    z-index: 2;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 18px;
+    line-height: 1;
+    pointer-events: none;
+  }
+
+  .login-field__input {
+    display: block;
+    width: 100%;
+    height: 48px;
+    min-height: 48px;
+    margin: 0;
+    padding: 0 14px 0 43px;
+    box-sizing: border-box;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 14px;
+    line-height: normal;
+    outline: none;
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  .login-field__input::placeholder {
+    color: #9CA3AF;
+    opacity: 1;
+  }
+
+  .login-field__input:focus {
+    border-color: var(--brand-emerald);
+    box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12);
+  }
+
+  .login-field__input--password {
+    padding-right: 52px;
+  }
+
+  .login-field__toggle {
+    position: absolute;
+    z-index: 3;
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: color 180ms ease, background-color 180ms ease;
+  }
+
+  .login-field__toggle:hover {
+    color: var(--brand-emerald);
+    background: var(--bg-surface-alt);
+  }
+
+  .login-field__toggle:focus-visible {
+    outline: 2px solid var(--brand-emerald);
+    outline-offset: 1px;
+  }
+
+  .login-field__toggle i {
+    font-size: 19px;
+    line-height: 1;
+  }
+
 
   .btn-primary {
     background: linear-gradient(135deg, #059669 0%, #047857 100%);
@@ -1083,10 +1183,12 @@
                   <label for="login-username" class="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
                     Username
                   </label>
-                  <div class="relative">
-                    <i class="ph ph-user absolute left-3.5 top-1/2 -translate-y-1/2 text-lg text-[var(--text-muted)]"></i>
-                    <input type="text" id="login-username" required autocomplete="username"
-                      class="app-input pl-10" placeholder="Contoh: superadmin / ustadz.ahmad">
+                  <div class="login-field">
+                    <i class="ph ph-user login-field__icon" aria-hidden="true"></i>
+                    <input type="text" id="login-username" name="username" required
+                      autocomplete="username" autocapitalize="none" spellcheck="false"
+                      class="login-field__input"
+                      placeholder="Contoh: superadmin / ustadz.ahmad">
                   </div>
                 </div>
 
@@ -1094,12 +1196,17 @@
                   <label for="login-password" class="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5">
                     Password
                   </label>
-                  <div class="relative">
-                    <i class="ph ph-lock-key absolute left-3.5 top-1/2 -translate-y-1/2 text-lg text-[var(--text-muted)]"></i>
-                    <input type="password" id="login-password" required autocomplete="current-password"
-                      class="app-input pl-10 pr-10" placeholder="Masukkan kata sandi">
-                    <button type="button" onclick="togglePasswordVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-emerald-600">
-                      <i id="pwd-eye-icon" class="ph ph-eye text-lg"></i>
+                  <div class="login-field">
+                    <i class="ph ph-lock-key login-field__icon" aria-hidden="true"></i>
+                    <input type="password" id="login-password" name="password" required
+                      autocomplete="current-password"
+                      class="login-field__input login-field__input--password"
+                      placeholder="Masukkan kata sandi">
+                    <button type="button" id="password-toggle-button"
+                      onclick="togglePasswordVisibility()"
+                      class="login-field__toggle"
+                      aria-label="Tampilkan kata sandi" aria-pressed="false">
+                      <i id="pwd-eye-icon" class="ph ph-eye" aria-hidden="true"></i>
                     </button>
                   </div>
                 </div>
@@ -1129,14 +1236,17 @@
   function togglePasswordVisibility() {
     const input = document.getElementById('login-password');
     const icon = document.getElementById('pwd-eye-icon');
-    if (!input || !icon) return;
-    if (input.type === 'password') {
-      input.type = 'text';
-      icon.className = 'ph ph-eye-slash text-lg';
-    } else {
-      input.type = 'password';
-      icon.className = 'ph ph-eye text-lg';
-    }
+    const button = document.getElementById('password-toggle-button');
+    if (!input || !icon || !button) return;
+
+    const willShowPassword = input.type === 'password';
+    input.type = willShowPassword ? 'text' : 'password';
+    icon.className = willShowPassword ? 'ph ph-eye-slash' : 'ph ph-eye';
+    button.setAttribute(
+      'aria-label',
+      willShowPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'
+    );
+    button.setAttribute('aria-pressed', String(willShowPassword));
   }
 
   async function handleLoginSubmit(e) {
