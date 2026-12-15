@@ -8,31 +8,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <title>SIAKAD MDTA — Sistem Informasi Akademik Madrasah Diniyah</title>
-  <!-- Google Fonts: Plus Jakarta Sans & Amiri (Kaligrafi Arab) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            emerald: {
-              950: '#022c22'
-            }
-          }
-        }
-      }
-    };
-  </script>
-  <!-- Phosphor Icons Modern -->
-  <script src="https://unpkg.com/@phosphor-icons/web" defer></script>
-
-  <!-- Include Styles Partial -->
-  <style>
+  <style data-entry="app">
   /* ==========================================================================
      SIAKAD MDTA — DESIGN SYSTEM TOKENS (EMERALD, DARK GREEN, WHITE & GOLD)
      ========================================================================== */
@@ -314,7 +290,7 @@
   <!-- ROOT VIEWPORT APPLICATION -->
   <div id="app-root">
     <!-- Initial Splash Loader -->
-    <div class="min-h-screen flex flex-col items-center justify-center islamic-pattern-bg text-white p-6">
+    <div role="status" class="min-h-screen flex flex-col items-center justify-center islamic-pattern-bg text-white p-6">
       <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-emerald-950 shadow-xl mb-4 animate-pulse">
         <i class="ph-fill ph-mosque text-3xl"></i>
       </div>
@@ -334,7 +310,7 @@
   </div>
 
   <!-- Include Core Scripts & Views -->
-  <script>
+  <script data-entry="core">
   /**
    * ==========================================================================
    * SIAKAD MDTA — FRONTEND CORE ENGINE (SPA, API CLIENT, AUTH & UI HELPERS)
@@ -379,7 +355,24 @@
    * @param {Object} payload Data parameter
    * @returns {Promise<any>}
    */
+  const pendingSummaries = new Map();
+
   function apiCall(action, payload = {}) {
+    if (action !== 'dashboard.summary') {
+      pendingSummaries.clear();
+      return requestApi(action, payload);
+    }
+
+    const key = JSON.stringify([AppState.token, payload]);
+    if (pendingSummaries.has(key)) return pendingSummaries.get(key);
+    const pending = requestApi(action, payload).finally(() => {
+      if (pendingSummaries.get(key) === pending) pendingSummaries.delete(key);
+    });
+    pendingSummaries.set(key, pending);
+    return pending;
+  }
+
+  function requestApi(action, payload) {
     return new Promise((resolve, reject) => {
       const requestBody = {
         action: action,
@@ -410,10 +403,14 @@
 
       // Mode 2: Berjalan di PWA eksternal (GitHub Pages / Cloudflare) via fetch POST
       if (AppState.gasEndpointUrl) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 42000);
         fetch(AppState.gasEndpointUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(requestBody)
+          body: JSON.stringify(requestBody),
+          cache: 'no-store',
+          signal: controller.signal
         })
           .then(res => res.json())
           .then(response => {
@@ -426,9 +423,13 @@
             }
           })
           .catch(err => {
-            showToast('Gagal terhubung ke server GAS: ' + err.message, 'error');
-            reject(err);
-          });
+            const message = err.name === 'AbortError'
+              ? 'Waktu tunggu server habis. Periksa hasil sebelum mengulangi penyimpanan.'
+              : 'Gagal terhubung ke server Google Apps Script.';
+            showToast(message, 'error');
+            reject(new Error(message));
+          })
+          .finally(() => clearTimeout(timeout));
         return;
       }
 
@@ -485,6 +486,7 @@
   }
 
   function clearSession() {
+    pendingSummaries.clear();
     AppState.token = '';
     AppState.user = null;
     localStorage.removeItem('siakad_mdta_token');
@@ -533,7 +535,44 @@
   /**
    * Navigasi Antar Modul (SPA Router)
    */
-  function navigateTo(routeId) {
+  const routeRenderers = {
+    dashboard: 'renderDashboardModule',
+    students: 'renderStudentsModule',
+    teachers: 'renderTeachersModule',
+    classes: 'renderClassesModule',
+    academic: 'renderAcademicModule',
+    attendance: 'renderAttendanceModule',
+    grades: 'renderGradesModule',
+    reports: 'renderReportsModule',
+    finance: 'renderFinanceModule',
+    settings: 'renderSettingsModule'
+  };
+  const routeAssets = JSON.parse(document.getElementById('route-assets')?.textContent || '{}');
+  const routeLoads = new Map();
+
+  function loadRoute(routeId) {
+    const renderer = routeRenderers[routeId];
+    if (typeof window[renderer] === 'function') return Promise.resolve(window[renderer]);
+    if (!routeAssets[routeId]) return Promise.reject(new Error('Modul tidak tersedia.'));
+    if (routeLoads.has(routeId)) return routeLoads.get(routeId);
+    const pending = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = routeAssets[routeId];
+      script.onload = () => {
+        if (typeof window[renderer] === 'function') resolve(window[renderer]);
+        else reject(new Error('Modul tidak tersedia.'));
+      };
+      script.onerror = () => {
+        script.remove();
+        reject(new Error('Modul gagal dimuat. Periksa koneksi atau segarkan halaman jika aplikasi baru diperbarui.'));
+      };
+      document.head.appendChild(script);
+    }).finally(() => routeLoads.delete(routeId));
+    routeLoads.set(routeId, pending);
+    return pending;
+  }
+
+  async function navigateTo(routeId) {
     const allowedMenus = getAllowedMenus();
     const targetMenu = allowedMenus.find(m => m.id === routeId) || allowedMenus[0];
     if (!targetMenu) return;
@@ -560,53 +599,27 @@
     if (titleEl) titleEl.textContent = targetMenu.label;
 
     // Render konten modul sesuai route
-    const container = document.getElementById('module-container');
-    if (!container) return;
+    const previousContainer = document.getElementById('module-container');
+    if (!previousContainer) return;
+    const container = previousContainer.cloneNode(false);
+    previousContainer.replaceWith(container);
+    container.innerHTML = `<div role="status" class="space-y-4"><span class="sr-only">Memuat modul ${escapeHtml(targetMenu.label)}…</span><div class="skeleton h-20"></div><div class="skeleton h-64"></div></div>`;
 
-    switch (targetMenu.id) {
-      case 'dashboard':
-        renderDashboardModule(container);
-        break;
-      case 'students':
-        if (typeof renderStudentsModule === 'function') renderStudentsModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'teachers':
-        if (typeof renderTeachersModule === 'function') renderTeachersModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'classes':
-        if (typeof renderClassesModule === 'function') renderClassesModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'academic':
-        if (typeof renderAcademicModule === 'function') renderAcademicModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'attendance':
-        if (typeof renderAttendanceModule === 'function') renderAttendanceModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'grades':
-        if (typeof renderGradesModule === 'function') renderGradesModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'reports':
-        if (typeof renderReportsModule === 'function') renderReportsModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'finance':
-        if (typeof renderFinanceModule === 'function') renderFinanceModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      case 'settings':
-        if (typeof renderSettingsModule === 'function') renderSettingsModule(container);
-        else renderModulePlaceholder(container, targetMenu);
-        break;
-      default:
-        renderModulePlaceholder(container, targetMenu);
-        break;
+    try {
+      const render = await loadRoute(targetMenu.id);
+      if (container.isConnected) await render(container);
+    } catch (err) {
+      renderModuleLoadError(container, targetMenu.id, err);
     }
+  }
+
+  function renderModuleLoadError(container, routeId, err) {
+    if (!container.isConnected) return;
+    container.innerHTML = `<div role="alert" class="app-card p-6 text-center space-y-3">
+      <p>${escapeHtml(err.message)}</p>
+      <button type="button" class="btn-primary text-sm" data-retry-module>Muat Ulang Modul</button>
+    </div>`;
+    container.querySelector('[data-retry-module]').onclick = () => navigateTo(routeId);
   }
 
   /**
@@ -737,9 +750,18 @@
     };
   }
 
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
   window.addEventListener('DOMContentLoaded', initApp);
 </script>
-  <script>
+  <script data-entry="core">
   /**
    * ==========================================================================
    * SIAKAD MDTA — REUSABLE UI SHELL & NAVIGATION COMPONENTS
@@ -1001,7 +1023,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="core">
   /**
    * ==========================================================================
    * SIAKAD MDTA — HALAMAN LOGIN & AUTENTIKASI
@@ -1146,7 +1168,7 @@
     }
   }
 </script>
-  <script>
+  <script data-entry="dashboard">
   /**
    * ==========================================================================
    * SIAKAD MDTA — DASHBOARD ADAPTIF BERDASARKAN ROLE PENGGUNA
@@ -1158,6 +1180,7 @@
 
     try {
       const data = await apiCall('dashboard.summary', AppState.filters);
+      if (!container.isConnected) return;
       if (data.role === 'WALI_SANTRI') {
         renderWaliSantriDashboardView(container, data);
       } else {
@@ -1169,7 +1192,7 @@
           <i class="ph ph-warning-circle text-4xl text-red-500 mb-2"></i>
           <h3 class="font-bold text-lg">Gagal Memuat Data Dashboard</h3>
           <p class="text-sm text-[var(--text-muted)] mb-4">${escapeHtml(err.message)}</p>
-          <button type="button" onclick="renderDashboardModule(document.getElementById('module-container'))" class="btn-primary text-sm">Muat Ulang</button>
+          <button type="button" onclick="navigateTo('dashboard')" class="btn-primary text-sm">Muat Ulang</button>
         </div>
       `;
     }
@@ -1552,8 +1575,7 @@
 
   function onDashboardFilterChange(key, value) {
     AppState.filters[key] = value;
-    const container = document.getElementById('module-container');
-    if (container) renderDashboardModule(container);
+    navigateTo('dashboard');
   }
 
   async function handleAskAiDashboard() {
@@ -1599,7 +1621,7 @@
     }
   }
 </script>
-  <script>
+  <script data-entry="students">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL ADMINISTRASI DATA SANTRI & ORANG TUA / WALI
@@ -1620,24 +1642,32 @@
     container.innerHTML = `<div class="space-y-4"><div class="skeleton h-20"></div><div class="skeleton h-96"></div></div>`;
 
     try {
-      const dash = await apiCall('dashboard.summary', AppState.filters);
+      const [page, dash] = await Promise.all([
+        fetchStudentsPage(),
+        apiCall('dashboard.summary', AppState.filters)
+      ]);
+      if (!container.isConnected) return;
       StudentsModuleState.rombelList = dash.filters?.rombel_list || [];
-      await loadStudentsListView(container);
+      await loadStudentsListView(container, page);
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600 text-xs">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'students', err);
     }
   }
 
-  async function loadStudentsListView(container) {
-    const canWrite = ['SUPER_ADMIN', 'OPERATOR'].includes(AppState.user?.role_code);
-    const res = await apiCall('students.list', {
+  function fetchStudentsPage() {
+    return apiCall('students.list', {
       page: StudentsModuleState.page,
       limit: StudentsModuleState.limit,
       search: StudentsModuleState.search,
       rombel_id: StudentsModuleState.rombel_id,
       status_siswa: StudentsModuleState.status_siswa
     });
+  }
 
+  async function loadStudentsListView(container, page) {
+    const canWrite = ['SUPER_ADMIN', 'OPERATOR'].includes(AppState.user?.role_code);
+    const res = page ?? await fetchStudentsPage();
+    if (!container.isConnected) return;
     StudentsModuleState.currentItems = res.items || [];
 
     const rombelOpts = `<option value="">Semua Kelas / Rombel</option>` +
@@ -1883,15 +1913,6 @@
     modal.classList.add('flex');
   }
 
-  function readFileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
   async function handleSaveStudent(e, existingId) {
     e.preventDefault();
     const btn = document.getElementById('btn-save-student');
@@ -2081,7 +2102,7 @@
     link.click();
   }
 </script>
-  <script>
+  <script data-entry="teachers">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL ADMINISTRASI ASATIDZ / GURU
@@ -2095,6 +2116,7 @@
 
     try {
       const list = await apiCall('teachers.list');
+      if (!container.isConnected) return;
       TeachersListCache = list || [];
       const canWrite = ['SUPER_ADMIN', 'OPERATOR'].includes(AppState.user?.role_code);
 
@@ -2153,7 +2175,7 @@
         </div>
       `;
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600 text-xs">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'teachers', err);
     }
   }
 
@@ -2276,7 +2298,7 @@
     }
   }
 </script>
-  <script>
+  <script data-entry="classes">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL TAHUN PELAJARAN, SEMESTER, ROMBEL & MATA PELAJARAN
@@ -2297,11 +2319,12 @@
         apiCall('classes.structure.get'),
         apiCall('teachers.list')
       ]);
+      if (!container.isConnected) return;
       ClassesModuleState.data = structData;
       ClassesModuleState.guruList = gurus || [];
       renderClassesView(container);
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600 text-xs">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'classes', err);
     }
   }
 
@@ -2633,7 +2656,7 @@
     renderClassesModule(document.getElementById('module-container'));
   }
 </script>
-  <script>
+  <script data-entry="academic">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL PEMBELAJARAN (JADWAL, JURNAL MENGAJAR, KALENDER)
@@ -2660,6 +2683,7 @@
     try {
       // Muat referensi periode, rombel, mapel, dan guru melalui dashboard summary & helper
       const dash = await apiCall('dashboard.summary', AppState.filters);
+      if (!container.isConnected) return;
       AcademicModuleState.masterData = dash.filters || {};
       if (!AcademicModuleState.filters.semester_id && AcademicModuleState.masterData.selected_semester) {
         AcademicModuleState.filters.semester_id = AcademicModuleState.masterData.selected_semester;
@@ -2668,7 +2692,7 @@
       renderAcademicLayout(container);
       loadAcademicTabContent();
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'academic', err);
     }
   }
 
@@ -3154,7 +3178,7 @@
     } catch (err) {}
   }
 </script>
-  <script>
+  <script data-entry="attendance">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL PRESENSI SANTRI & REKAP KEHADIRAN RAPOR
@@ -3176,6 +3200,7 @@
 
     try {
       const dash = await apiCall('dashboard.summary', AppState.filters);
+      if (!container.isConnected) return;
       AttendanceModuleState.masterData = dash.filters || {};
       if (!AttendanceModuleState.semester_id) {
         AttendanceModuleState.semester_id = AttendanceModuleState.masterData.selected_semester || '';
@@ -3187,7 +3212,7 @@
       renderAttendanceShell(container);
       loadAttendanceContent();
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'attendance', err);
     }
   }
 
@@ -3453,7 +3478,7 @@
     loadAttendanceContent();
   }
 </script>
-  <script>
+  <script data-entry="grades">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL PENILAIAN (SKALA 1-10), LEGER, KEPRIBADIAN & CATATAN
@@ -3475,11 +3500,12 @@
     container.innerHTML = `<div class="space-y-4"><div class="skeleton h-20"></div><div class="skeleton h-96"></div></div>`;
 
     try {
-      const [dash, mapels] = await Promise.all([
-        apiCall('dashboard.summary', AppState.filters),
-        apiCall('academic.mapel.list')
+      const [mapels, dash] = await Promise.all([
+        apiCall('academic.mapel.list'),
+        apiCall('dashboard.summary', AppState.filters)
       ]);
 
+      if (!container.isConnected) return;
       GradesModuleState.masterData = dash.filters || {};
       GradesModuleState.mapelList = (mapels || [])
         .filter(m => m.is_aktif === true || String(m.is_aktif) === 'true')
@@ -3498,7 +3524,7 @@
       renderGradesShell(container);
       loadGradesTabContent();
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'grades', err);
     }
   }
 
@@ -3969,7 +3995,7 @@
     }
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 1 — SAMPUL BUKU RAPORT DINIYAH TAKMILIYAH AWALIYAH
    * Latar kuning emas & hijau tua berbingkai ornamen Islami sesuai acuan Kemenag RI
@@ -4036,7 +4062,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 2 — IDENTITAS MADRASAH & CATATAN PERKEMBANGAN SISWA
    */
@@ -4139,7 +4165,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 3 — PEDOMAN PENILAIAN BUKU RAPORT MDTA
    * Mempertahankan secara persis arti angka 10 s.d. 1, konversi nilai kurang,
@@ -4234,7 +4260,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 4 — KETERANGAN IDENTITAS SISWA (BIODATA, ORANG TUA, WALI, PAS FOTO 3x4 & TTD)
    */
@@ -4366,7 +4392,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 5 — LEMBAR NILAI SEMESTER I / II & KEPUTUSAN KENAIKAN KELAS
    */
@@ -4566,7 +4592,7 @@
     `;
   }
 </script>
-  <script>
+  <script data-entry="reports">
   /**
    * HALAMAN 6 — RAPOR AKHIR & KEPUTUSAN KELULUSAN (LULUS / TIDAK LULUS)
    * Mempertahankan struktur tabel nilai, kepribadian, absensi, catatan orang tua,
@@ -4770,7 +4796,7 @@
     `;
   }
 </script>
-  <style>
+  <style data-entry="app">
   /* CSS Khusus Layar & Cetak Buku Raport 6 Halaman MDTA */
   .rapor-preview-wrapper {
     background: #525659;
@@ -4850,7 +4876,7 @@
   }
 </style>
 
-<script>
+<script data-entry="reports">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL BUKU RAPORT 6 HALAMAN (PREVIEW, PENGESAHAN & CETAK PDF)
@@ -4874,6 +4900,7 @@
 
     try {
       const dash = await apiCall('dashboard.summary', AppState.filters);
+      if (!container.isConnected) return;
       ReportsModuleState.masterData = dash.filters || {};
 
       // Jika WALI_SANTRI, langsung muat rapor anaknya
@@ -4900,7 +4927,7 @@
       ReportsModuleState.viewMode = 'list';
       renderReportsListView(container);
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600 text-xs">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'reports', err);
     }
   }
 
@@ -5517,7 +5544,7 @@
     await loadDecisionEvaluationView();
   }
 </script>
-  <script>
+  <script data-entry="finance">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL KEUANGAN, KUITANSI RESMI & INVENTARIS SARPRAS
@@ -5541,6 +5568,7 @@
 
     try {
       const dash = await apiCall('dashboard.summary', AppState.filters);
+      if (!container.isConnected) return;
       FinanceModuleState.masterData = dash.filters || {};
       if (!FinanceModuleState.tahun_ajaran_id) {
         FinanceModuleState.tahun_ajaran_id = FinanceModuleState.masterData.selected_ta || '';
@@ -5549,7 +5577,7 @@
       renderFinanceShell(container);
       loadFinanceTabContent();
     } catch (err) {
-      container.innerHTML = `<div class="app-card p-6 text-center text-red-600 text-xs">${escapeHtml(err.message)}</div>`;
+      renderModuleLoadError(container, 'finance', err);
     }
   }
 
@@ -6102,7 +6130,7 @@
     loadFinanceTabContent();
   }
 </script>
-  <script>
+  <script data-entry="settings">
   /**
    * ==========================================================================
    * SIAKAD MDTA — MODUL PENGATURAN MADRASAH, PENGGUNA, BACKUP & AUDIT LOG
@@ -6486,9 +6514,11 @@
   }
 </script>
 
-<script>
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('PWA offline tidak aktif:', err)));
+<script data-entry="core">
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => {
+      setTimeout(() => navigator.serviceWorker.register('./sw.js').catch(() => {}), 1000);
+    });
   }
 </script>
 </body>
